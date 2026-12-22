@@ -28,6 +28,9 @@ TURKISH_NAMES = {
     "açiklama": "description",  # how Python lowercases "AÇIKLAMA"
     "borç": "debit",
     "alacak": "credit",
+    # Used only by journal_checks.py.
+    "fiş no": "entry_no",
+    "hesap kodu": "account",
 }
 
 # An optional minus, then digits with or without dots between the thousands,
@@ -88,35 +91,44 @@ def parse_amount(value, place):
     return float(text.replace(".", "").replace(",", "."))
 
 
+def clean_table(table, columns, name):
+    """Check the columns and read the dates and amounts.
+
+    `name` is used in error messages. Row labels are kept, so the Excel row
+    of a line is its label plus 2: row 1 is the header and pandas counts from 0.
+    """
+    names = [str(column).strip().replace("İ", "i").lower() for column in table.columns]
+    table = table.set_axis([TURKISH_NAMES.get(column, column) for column in names], axis=1)
+    missing = [column for column in columns if column not in table.columns]
+    if missing:
+        raise ValueError(f"Missing column(s) in {name}: {', '.join(missing)}")
+
+    table = table[columns].dropna(how="all")
+    for column in ["debit", "credit"]:
+        table[column] = [parse_amount(value, f"{name}, row {index + 2}, {column}")
+                         for index, value in table[column].items()]
+        table[column] = pd.to_numeric(table[column]).fillna(0)
+    table["date"] = [parse_date(value) for value in table["date"]]
+    if table["date"].isna().any():
+        raise ValueError(f"Some rows in {name} have no date")
+    table["description"] = table["description"].fillna("")
+    return table
+
+
 def prepare(table, side):
-    """Check the columns and add the two fields used for matching.
+    """Clean the table and add the two fields used for matching.
 
     `amount` is the effect on the balance from OUR point of view. An invoice
     we issue is a debit in our books but a credit in the customer's books,
     so the sign is reversed for their statement. Amounts are kept as whole
     cents, because decimals such as 0.1 + 0.2 are not exact in Python.
     """
-    names = [str(name).strip().replace("İ", "i").lower() for name in table.columns]
-    table = table.set_axis([TURKISH_NAMES.get(name, name) for name in names], axis=1)
-    missing = [name for name in COLUMNS if name not in table.columns]
-    if missing:
-        raise ValueError(f"Missing column(s) in {side}: {', '.join(missing)}")
-
-    table = table[COLUMNS].dropna(how="all")
-    for column in ["debit", "credit"]:
-        # Row 1 in Excel is the header and pandas counts from 0, so add 2.
-        table[column] = [parse_amount(value, f"{side}, row {index + 2}, {column}")
-                         for index, value in table[column].items()]
-    table = table.reset_index(drop=True)
-    table["date"] = [parse_date(value) for value in table["date"]]
-    if table["date"].isna().any():
-        raise ValueError(f"Some rows in {side} have no date")
+    table = clean_table(table, COLUMNS, side)
     table["document_no"] = table["document_no"].fillna("").astype(str)
-    table["description"] = table["description"].fillna("")
 
-    debit = pd.to_numeric(table["debit"]).fillna(0)
-    credit = pd.to_numeric(table["credit"]).fillna(0)
-    net = debit - credit if side == "our ledger" else credit - debit
+    net = table["debit"] - table["credit"]
+    if side == "their statement":
+        net = -net
     table["amount"] = (net * 100).round().astype(int)
 
     # "inv-0012 " and "INV 0012" should be treated as the same document.

@@ -50,18 +50,53 @@ Amounts can be real Excel numbers or text in the Turkish format:
 2. **Match.** Repeated entries are set aside first. The rest are matched by document number and amount, then by document number only, then by amount and date. Finally, the tool looks for one entry that the other side recorded in 2 or 3 parts.
 3. **Report.** Every entry gets one status, and the differences are totalled by category.
 
+## Journal entry risk checks
+
+A second, separate tool reads a journal and lists the lines an auditor may want to look at.
+
+**A flag is a reason to look closer, not proof of an error or fraud.**
+
+| Flag | Rule |
+|---|---|
+| Weekend | Dated on a Saturday or Sunday |
+| Large round amount | At least 10,000 and an exact multiple of 1,000 |
+| Repeated amount | Same day, account, side and amount as a line in a different entry |
+| Empty description | No description, or only spaces |
+
+![Example journal report](docs/journal_report.png)
+
+```bash
+python journal_checks.py sample_data/journal.xlsx -o my_journal_report.xlsx
+```
+
+Use `--round-limit` to change what counts as large, for example `--round-limit 50000`.
+
+The file needs these columns: `Date`, `Entry_No`, `Account`, `Description`, `Debit`, `Credit`. The Turkish names `Tarih`, `Fiş No`, `Hesap Kodu`, `Açıklama`, `Borç`, `Alacak` also work.
+
 ## Limits
+
+Both tools:
+
+- Text amounts are read only in the Turkish format. The tool stops at anything else instead of guessing.
+- A cell with an Excel error such as `#REF!` is read as empty, so an amount there counts as zero.
+- The column names must be in the first row of the sheet.
+
+Reconciliation:
 
 - One account and one currency at a time.
 - A group has one entry on one side and 2 or 3 on the other. Larger groups are not found.
 - If an entry fits more than one group, the tool does not choose, and the entries are reported as missing.
 - If one part has the same document number as the full entry, the two are reported as an amount difference, not as a group.
 - A "possible match" or "possible group match" is a suggestion and needs a person to confirm it.
-- Text amounts are read only in the Turkish format. The tool stops at anything else instead of guessing.
-- A cell with an Excel error such as `#REF!` is read as empty, so an amount there counts as zero.
-- The column names must be in the first row of the sheet.
 - Leading zeros in a document number count: the text `0012` and the number `12` are different documents.
 - A genuine second entry with the same document number and amount is reported as a duplicate.
+
+Journal checks:
+
+- Public holidays are not checked, only Saturdays and Sundays.
+- The tool does not check that the debits and credits of an entry are equal.
+- Every line needs its own entry number. The tool stops if one is missing.
+- The limit of 10,000 is only a starting point. A suitable limit depends on the company.
 
 ## Tests
 
@@ -71,10 +106,10 @@ python -m pytest
 
 GitHub Actions runs the same tests on every push.
 
-The sample data contains planted errors, and one test checks that the tool finds all of them.
+The sample data contains planted cases, and the tests check that each tool finds all of them.
 
 ## Data
 
-All data in this repository is fictional. `make_sample_data.py` creates it.
+All data in this repository is fictional. `make_sample_data.py` and `make_sample_journal.py` create it.
 
 Built with AI-assisted development.
