@@ -1,0 +1,310 @@
+"""Account Reconciliation Tool
+
+Compares our ledger for one customer or supplier with the statement that
+the other party sent, and writes the differences to an Excel report.
+
+Usage:
+    python reconcile.py our_ledger.xlsx their_statement.xlsx -o report.xlsx
+"""
+
+import argparse
+import re
+
+import pandas as pd
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.properties import PageSetupProperties
+
+COLUMNS = ["date", "document_no", "description", "debit", "credit"]
+
+# Turkish column names are accepted as well.
+TURKISH_NAMES = {
+    "tarih": "date",
+    "belge no": "document_no",
+    "açıklama": "description",
+    "açiklama": "description",  # how Python lowercases "AÇIKLAMA"
+    "borç": "debit",
+    "alacak": "credit",
+}
+
+# An optional minus, then digits with or without dots between the thousands,
+# then an optional comma with one or two decimals.
+TURKISH_AMOUNT = re.compile(r"-?([1-9]\d{0,2}(\.\d{3})+|\d+)(,\d{1,2})?")
+
+MATCHED = "Matched"
+DATE_DIFF = "Date difference"
+AMOUNT_DIFF = "Amount difference"
+POSSIBLE = "Possible match"
+DUP_OURS = "Duplicate in our ledger"
+DUP_THEIRS = "Duplicate in their statement"
+ONLY_OURS = "Missing in their statement"
+ONLY_THEIRS = "Missing in our ledger"
+
+STATUSES = [MATCHED, DATE_DIFF, POSSIBLE, AMOUNT_DIFF,
+            DUP_OURS, DUP_THEIRS, ONLY_OURS, ONLY_THEIRS]
+
+RESULT_COLUMNS = ["status", "our_date", "our_document", "our_amount",
+                  "their_date", "their_document", "their_amount",
+                  "difference", "description"]
+
+
+# ---------------------------------------------------------------- 1. Read
+
+def read_ledger(path):
+    """Read the first sheet exactly as it is stored: text stays text.
+
+    Without dtype=object, pandas would turn the text "1.234" into the number
+    1.234. The other two options make only empty cells count as empty, so that
+    text such as "N/A" is not silently treated as zero.
+    """
+    return pd.read_excel(path, dtype=object, keep_default_na=False, na_values=[""])
+
+
+def parse_date(value):
+    """Read a date. Text such as 05.01.2026 means 5 January, not 1 May."""
+    if isinstance(value, str) and re.match(r"\d{1,2}[./]", value.strip()):
+        return pd.to_datetime(value.strip().replace("/", "."), format="%d.%m.%Y")
+    return pd.to_datetime(value)
+
+
+def parse_amount(value, place):
+    """Read an amount. Text must be in the Turkish format, such as 1.234,56.
+
+    Real Excel numbers are returned unchanged. `place` says where the value is,
+    so that the error message can point to it.
+    """
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if text == "":
+        return 0
+    if not TURKISH_AMOUNT.fullmatch(text):
+        raise ValueError(f"{place}: cannot read amount '{text}' "
+                         "(expected a format such as 1.234,56)")
+    return float(text.replace(".", "").replace(",", "."))
+
+
+def prepare(table, side):
+    """Check the columns and add the two fields used for matching.
+
+    `amount` is the effect on the balance from OUR point of view. An invoice
+    we issue is a debit in our books but a credit in the customer's books,
+    so the sign is reversed for their statement. Amounts are kept as whole
+    cents, because decimals such as 0.1 + 0.2 are not exact in Python.
+    """
+    names = [str(name).strip().replace("İ", "i").lower() for name in table.columns]
+    table = table.set_axis([TURKISH_NAMES.get(name, name) for name in names], axis=1)
+    missing = [name for name in COLUMNS if name not in table.columns]
+    if missing:
+        raise ValueError(f"Missing column(s) in {side}: {', '.join(missing)}")
+
+    table = table[COLUMNS].dropna(how="all")
+    for column in ["debit", "credit"]:
+        # Row 1 in Excel is the header and pandas counts from 0, so add 2.
+        table[column] = [parse_amount(value, f"{side}, row {index + 2}, {column}")
+                         for index, value in table[column].items()]
+    table = table.reset_index(drop=True)
+    table["date"] = [parse_date(value) for value in table["date"]]
+    if table["date"].isna().any():
+        raise ValueError(f"Some rows in {side} have no date")
+    table["document_no"] = table["document_no"].fillna("").astype(str)
+    table["description"] = table["description"].fillna("")
+
+    debit = pd.to_numeric(table["debit"]).fillna(0)
+    credit = pd.to_numeric(table["credit"]).fillna(0)
+    net = debit - credit if side == "our ledger" else credit - debit
+    table["amount"] = (net * 100).round().astype(int)
+
+    # "inv-0012 " and "INV 0012" should be treated as the same document.
+    table["key"] = [re.sub(r"[^A-Z0-9]", "", text.upper()) for text in table["document_no"]]
+    return table
+
+
+# --------------------------------------------------------------- 2. Match
+
+def split_duplicates(rows):
+    """Separate repeated entries: same document number and same amount."""
+    seen, unique, duplicates = set(), [], []
+    for row in rows:
+        identity = (row["key"], row["amount"])
+        if row["key"] and identity in seen:
+            duplicates.append(row)
+        else:
+            seen.add(identity)
+            unique.append(row)
+    return unique, duplicates
+
+
+def take_pairs(ours, theirs, is_match):
+    """Pair rows that satisfy `is_match` and remove them from both lists."""
+    pairs = []
+    for our_row in list(ours):
+        for their_row in theirs:
+            if is_match(our_row, their_row):
+                pairs.append((our_row, their_row))
+                ours.remove(our_row)
+                theirs.remove(their_row)
+                break
+    return pairs
+
+
+def days_apart(a, b):
+    return abs((a["date"] - b["date"]).days)
+
+
+def result(status, ours=None, theirs=None):
+    our_amount = ours["amount"] if ours else 0
+    their_amount = theirs["amount"] if theirs else 0
+    return {
+        "status": status,
+        "our_date": ours["date"] if ours else None,
+        "our_document": ours["document_no"] if ours else "",
+        "our_amount": our_amount / 100 if ours else None,
+        "their_date": theirs["date"] if theirs else None,
+        "their_document": theirs["document_no"] if theirs else "",
+        "their_amount": their_amount / 100 if theirs else None,
+        "difference": (our_amount - their_amount) / 100,
+        "description": (ours or theirs)["description"],
+    }
+
+
+def reconcile(our_table, their_table, tolerance_days=3):
+    """Compare two ledgers and return one row per entry or matched pair."""
+    ours = prepare(our_table, "our ledger").to_dict("records")
+    theirs = prepare(their_table, "their statement").to_dict("records")
+    # Number the rows so that no two are ever equal when removing from a list.
+    for number, row in enumerate(ours + theirs):
+        row["id"] = number
+
+    ours, our_duplicates = split_duplicates(ours)
+    theirs, their_duplicates = split_duplicates(theirs)
+    results = []
+
+    # Step 1: same document number and same amount.
+    for a, b in take_pairs(ours, theirs, lambda a, b:
+                           a["key"] and a["key"] == b["key"] and a["amount"] == b["amount"]):
+        status = MATCHED if days_apart(a, b) <= tolerance_days else DATE_DIFF
+        results.append(result(status, a, b))
+
+    # Step 2: same document number, different amount.
+    for a, b in take_pairs(ours, theirs, lambda a, b: a["key"] and a["key"] == b["key"]):
+        results.append(result(AMOUNT_DIFF, a, b))
+
+    # Step 3: different document number, but same amount and close dates.
+    # This is only a suggestion, so a person has to confirm it.
+    for a, b in take_pairs(ours, theirs, lambda a, b:
+                           a["amount"] == b["amount"] and days_apart(a, b) <= tolerance_days):
+        results.append(result(POSSIBLE, a, b))
+
+    # Step 4: whatever is left exists on one side only.
+    results += [result(DUP_OURS, ours=row) for row in our_duplicates]
+    results += [result(DUP_THEIRS, theirs=row) for row in their_duplicates]
+    results += [result(ONLY_OURS, ours=row) for row in ours]
+    results += [result(ONLY_THEIRS, theirs=row) for row in theirs]
+    return pd.DataFrame(results, columns=RESULT_COLUMNS)
+
+
+def summarize(results):
+    """Explain the balance difference by category."""
+    summary = results.groupby("status")["difference"].agg(["count", "sum"])
+    return summary.reindex(STATUSES, fill_value=0).round(2)
+
+
+# -------------------------------------------------------------- 3. Report
+
+BLUE = PatternFill("solid", fgColor="1F3864")
+YELLOW = PatternFill("solid", fgColor="FFF2CC")
+RED = PatternFill("solid", fgColor="F8CBAD")
+MONEY = "#,##0.00;[Red]-#,##0.00;0.00"
+HEADERS = ["Status", "Our date", "Our document", "Our amount",
+           "Their date", "Their document", "Their amount",
+           "Difference", "Description"]
+
+
+def style_header(sheet, row):
+    for cell in sheet[row]:
+        cell.font = Font(name="Calibri", bold=True, color="FFFFFF")
+        cell.fill = BLUE
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+
+def add_detail_sheet(book, title, rows):
+    sheet = book.create_sheet(title)
+    sheet.append(HEADERS)
+    style_header(sheet, 1)
+    for row in rows.itertuples(index=False):
+        sheet.append([None if pd.isna(value) else value for value in row])
+        for column in (2, 5):
+            sheet.cell(sheet.max_row, column).number_format = "dd.mm.yyyy"
+        for column in (4, 7, 8):
+            sheet.cell(sheet.max_row, column).number_format = MONEY
+        if row.status != MATCHED:
+            sheet.cell(sheet.max_row, 1).fill = RED if row.difference else YELLOW
+    for column, width in enumerate([28, 12, 16, 14, 12, 16, 14, 14, 32], start=1):
+        sheet.column_dimensions[get_column_letter(column)].width = width
+    sheet.freeze_panes = "A2"
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.fitToHeight = 0
+    sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    sheet.auto_filter.ref = sheet.dimensions
+
+
+def write_report(results, path):
+    summary = summarize(results)
+    our_balance = round(results["our_amount"].sum(), 2)
+    their_balance = round(results["their_amount"].sum(), 2)
+    difference = round(our_balance - their_balance, 2)
+    explained = round(summary["sum"].sum(), 2)
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Summary"
+    sheet.append(["Account Reconciliation Summary"])
+    sheet["A1"].font = Font(name="Calibri", bold=True, size=14)
+    sheet.append([])
+    sheet.append(["Balance", "", "Amount"])
+    style_header(sheet, 3)
+    sheet.append(["Our closing balance", "", our_balance])
+    sheet.append(["Their closing balance (our point of view)", "", their_balance])
+    sheet.append(["Difference to explain", "", difference])
+    sheet.append([])
+    sheet.append(["Category", "Entries", "Effect on difference"])
+    style_header(sheet, 8)
+    for status, count, total in summary.itertuples():
+        sheet.append([status, int(count), float(total)])
+    sheet.append(["Total explained", int(summary["count"].sum()), explained])
+    sheet.append(["Unexplained difference", "", round(difference - explained, 2)])
+    for row in (6, sheet.max_row - 1, sheet.max_row):
+        for cell in sheet[row]:
+            cell.font = Font(name="Calibri", bold=True)
+    for row in range(4, sheet.max_row + 1):
+        if row != 8:
+            sheet.cell(row, 3).number_format = MONEY
+    for column, width in zip("ABC", (44, 12, 22)):
+        sheet.column_dimensions[column].width = width
+
+    add_detail_sheet(book, "Exceptions", results[results["status"] != MATCHED])
+    add_detail_sheet(book, "All entries", results)
+    book.save(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Reconcile two account ledgers.")
+    parser.add_argument("our_ledger", help="Excel file exported from our books")
+    parser.add_argument("their_statement", help="Excel file sent by the other party")
+    parser.add_argument("-o", "--output", default="reconciliation_report.xlsx")
+    parser.add_argument("--days", type=int, default=3,
+                        help="date tolerance in days (default: 3)")
+    args = parser.parse_args()
+
+    results = reconcile(read_ledger(args.our_ledger),
+                        read_ledger(args.their_statement), args.days)
+    write_report(results, args.output)
+    print(summarize(results).rename(columns={"count": "entries", "sum": "effect"}).to_string())
+    print(f"\nDifference: {results['difference'].sum():,.2f}")
+    print(f"Report saved to {args.output}")
+
+
+if __name__ == "__main__":
+    main()

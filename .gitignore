@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Never commit real accounting data
+*.xlsx
+!sample_data/*.xlsx
+!output/sample_report.xlsx
