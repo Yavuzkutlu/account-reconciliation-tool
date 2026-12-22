@@ -1,5 +1,7 @@
 # Account Reconciliation Tool
 
+[![Tests](https://github.com/Yavuzkutlu/recon/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Yavuzkutlu/recon/actions/workflows/tests.yml)
+
 A small Python tool that compares two account ledgers and explains why their balances differ.
 
 Companies regularly check their customer and supplier balances against the other party's statement. When the balances do not agree, someone has to find the entries behind the difference. This tool does the first pass and writes the result to an Excel report.
@@ -66,6 +68,8 @@ Amounts can be real Excel numbers or text in the Turkish format:
 ```bash
 python -m pytest
 ```
+
+GitHub Actions runs the same tests on every push.
 
 The sample data contains planted errors, and one test checks that the tool finds all of them.
 
