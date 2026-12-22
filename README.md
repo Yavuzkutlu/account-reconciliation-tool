@@ -78,7 +78,8 @@ The file needs these columns: `Date`, `Entry_No`, `Account`, `Description`, `Deb
 Both tools:
 
 - Text amounts are read only in the Turkish format. The tool stops at anything else instead of guessing.
-- A cell with an Excel error such as `#REF!` is read as empty, so an amount there counts as zero.
+- An Excel error such as `#REF!` anywhere in the first sheet stops the tool, even in a column it does not use. The message names the file and cell.
+- Some programs save a formula without its result. Such a cell is read as empty, so an amount there counts as zero. Opening and saving the file in Excel fixes this.
 - The column names must be in the first row of the sheet.
 
 Reconciliation:

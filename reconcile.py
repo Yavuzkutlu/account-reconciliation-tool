@@ -11,9 +11,10 @@ import argparse
 import re
 from collections import Counter
 from itertools import combinations
+from pathlib import Path
 
 import pandas as pd
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
@@ -57,6 +58,20 @@ RESULT_COLUMNS = ["status", "group", "our_date", "our_document", "our_amount",
 
 # ---------------------------------------------------------------- 1. Read
 
+def check_for_excel_errors(path):
+    """Stop if the first sheet has an error such as #REF!.
+
+    pandas reads these cells as empty, so a broken amount would count as zero.
+    """
+    # data_only=True reads the saved result of a formula, not its text.
+    sheet = load_workbook(path, data_only=True).worksheets[0]
+    for row in sheet.iter_rows():
+        for cell in row:
+            if cell.data_type == "e":  # "e" means error
+                raise ValueError(f"{Path(path).name}, cell {cell.coordinate}: "
+                                 f"Excel error {cell.value}")
+
+
 def read_ledger(path):
     """Read the first sheet exactly as it is stored: text stays text.
 
@@ -64,6 +79,7 @@ def read_ledger(path):
     1.234. The other two options make only empty cells count as empty, so that
     text such as "N/A" is not silently treated as zero.
     """
+    check_for_excel_errors(path)
     return pd.read_excel(path, dtype=object, keep_default_na=False, na_values=[""])
 
 

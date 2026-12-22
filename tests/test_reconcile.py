@@ -124,6 +124,16 @@ def test_amount_error_names_the_file_and_excel_row(tmp_path, text):
         rec.prepare(rec.read_ledger(path), "their statement")
 
 
+@pytest.mark.parametrize("error", ["#REF!", "#N/A", "#DIV/0!"])
+def test_excel_error_names_the_file_and_cell(tmp_path, error):
+    # openpyxl saves these texts as real Excel errors, not as text.
+    path = tmp_path / "ledger.xlsx"
+    ledger(["2026-01-05", "INV-1", "", 100, 0],
+           ["2026-01-06", "INV-2", "", error, 0]).to_excel(path, index=False)
+    with pytest.raises(ValueError, match=f"ledger.xlsx, cell D3: Excel error {error}"):
+        rec.read_ledger(path)
+
+
 def test_one_entry_recorded_in_two_parts():
     ours = ledger(["2026-01-05", "PAY-7", "", 0, 1000.10])
     theirs = ledger(["2026-01-05", "TR-51", "", 600.05, 0],
