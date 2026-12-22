@@ -9,6 +9,8 @@ Usage:
 
 import argparse
 import re
+from collections import Counter
+from itertools import combinations
 
 import pandas as pd
 from openpyxl import Workbook
@@ -36,15 +38,16 @@ MATCHED = "Matched"
 DATE_DIFF = "Date difference"
 AMOUNT_DIFF = "Amount difference"
 POSSIBLE = "Possible match"
+GROUP = "Possible group match"
 DUP_OURS = "Duplicate in our ledger"
 DUP_THEIRS = "Duplicate in their statement"
 ONLY_OURS = "Missing in their statement"
 ONLY_THEIRS = "Missing in our ledger"
 
-STATUSES = [MATCHED, DATE_DIFF, POSSIBLE, AMOUNT_DIFF,
+STATUSES = [MATCHED, DATE_DIFF, POSSIBLE, GROUP, AMOUNT_DIFF,
             DUP_OURS, DUP_THEIRS, ONLY_OURS, ONLY_THEIRS]
 
-RESULT_COLUMNS = ["status", "our_date", "our_document", "our_amount",
+RESULT_COLUMNS = ["status", "group", "our_date", "our_document", "our_amount",
                   "their_date", "their_document", "their_amount",
                   "difference", "description"]
 
@@ -153,11 +156,50 @@ def days_apart(a, b):
     return abs((a["date"] - b["date"]).days)
 
 
-def result(status, ours=None, theirs=None):
+def find_groups(singles, others, tolerance_days):
+    """Find 2 or 3 rows in `others` whose total equals one row in `singles`."""
+    groups = []
+    for single in singles:
+        # Parts must be close in date and have the same sign as the single row.
+        # Two numbers have the same sign when their product is above zero.
+        parts = [row for row in others
+                 if days_apart(single, row) <= tolerance_days
+                 and row["amount"] * single["amount"] > 0]
+        for size in (2, 3):
+            for group in combinations(parts, size):
+                if sum(row["amount"] for row in group) == single["amount"]:
+                    groups.append((single, group))
+    return groups
+
+
+def take_groups(ours, theirs, tolerance_days):
+    """Return the clear groups and remove their rows from both lists.
+
+    If a row fits more than one group, we cannot know which group is right,
+    so none of those groups is used.
+    """
+    groups = [([single], parts) for single, parts in find_groups(ours, theirs, tolerance_days)]
+    groups += [(parts, [single]) for single, parts in find_groups(theirs, ours, tolerance_days)]
+
+    times_used = Counter(row["id"] for our_rows, their_rows in groups
+                         for row in [*our_rows, *their_rows])
+    clear_groups = []
+    for our_rows, their_rows in groups:
+        if all(times_used[row["id"]] == 1 for row in [*our_rows, *their_rows]):
+            clear_groups.append((our_rows, their_rows))
+            for row in our_rows:
+                ours.remove(row)
+            for row in their_rows:
+                theirs.remove(row)
+    return clear_groups
+
+
+def result(status, ours=None, theirs=None, group=""):
     our_amount = ours["amount"] if ours else 0
     their_amount = theirs["amount"] if theirs else 0
     return {
         "status": status,
+        "group": group,
         "our_date": ours["date"] if ours else None,
         "our_document": ours["document_no"] if ours else "",
         "our_amount": our_amount / 100 if ours else None,
@@ -197,7 +239,14 @@ def reconcile(our_table, their_table, tolerance_days=3):
                            a["amount"] == b["amount"] and days_apart(a, b) <= tolerance_days):
         results.append(result(POSSIBLE, a, b))
 
-    # Step 4: whatever is left exists on one side only.
+    # Step 4: one entry on one side, recorded in 2 or 3 parts on the other.
+    # Every entry keeps its own row, and the rows share a group number.
+    groups = take_groups(ours, theirs, tolerance_days)
+    for number, (our_rows, their_rows) in enumerate(groups, start=1):
+        results += [result(GROUP, ours=row, group=number) for row in our_rows]
+        results += [result(GROUP, theirs=row, group=number) for row in their_rows]
+
+    # Step 5: whatever is left exists on one side only.
     results += [result(DUP_OURS, ours=row) for row in our_duplicates]
     results += [result(DUP_THEIRS, theirs=row) for row in their_duplicates]
     results += [result(ONLY_OURS, ours=row) for row in ours]
@@ -208,7 +257,8 @@ def reconcile(our_table, their_table, tolerance_days=3):
 def summarize(results):
     """Explain the balance difference by category."""
     summary = results.groupby("status")["difference"].agg(["count", "sum"])
-    return summary.reindex(STATUSES, fill_value=0).round(2)
+    # Rounding can leave "-0.0", and adding 0 turns it into a normal zero.
+    return summary.reindex(STATUSES, fill_value=0).round(2) + 0
 
 
 # -------------------------------------------------------------- 3. Report
@@ -217,7 +267,7 @@ BLUE = PatternFill("solid", fgColor="1F3864")
 YELLOW = PatternFill("solid", fgColor="FFF2CC")
 RED = PatternFill("solid", fgColor="F8CBAD")
 MONEY = "#,##0.00;[Red]-#,##0.00;0.00"
-HEADERS = ["Status", "Our date", "Our document", "Our amount",
+HEADERS = ["Status", "Group", "Our date", "Our document", "Our amount",
            "Their date", "Their document", "Their amount",
            "Difference", "Description"]
 
@@ -235,13 +285,15 @@ def add_detail_sheet(book, title, rows):
     style_header(sheet, 1)
     for row in rows.itertuples(index=False):
         sheet.append([None if pd.isna(value) else value for value in row])
-        for column in (2, 5):
+        for column in (3, 6):
             sheet.cell(sheet.max_row, column).number_format = "dd.mm.yyyy"
-        for column in (4, 7, 8):
+        for column in (5, 8, 9):
             sheet.cell(sheet.max_row, column).number_format = MONEY
         if row.status != MATCHED:
-            sheet.cell(sheet.max_row, 1).fill = RED if row.difference else YELLOW
-    for column, width in enumerate([28, 12, 16, 14, 12, 16, 14, 14, 32], start=1):
+            # A group adds up to zero, although its single rows do not.
+            no_effect = row.status == GROUP or row.difference == 0
+            sheet.cell(sheet.max_row, 1).fill = YELLOW if no_effect else RED
+    for column, width in enumerate([28, 8, 12, 16, 14, 12, 16, 14, 14, 32], start=1):
         sheet.column_dimensions[get_column_letter(column)].width = width
     sheet.freeze_panes = "A2"
     sheet.page_setup.orientation = "landscape"

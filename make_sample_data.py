@@ -39,6 +39,13 @@ theirs.loc[row_of(theirs, "PAY-0012"), "Debit"] -= 100.00                   # wr
 theirs.loc[row_of(theirs, "INV-0010"), "Date"] += timedelta(days=12)        # booked late
 theirs.loc[row_of(theirs, "INV-0018"), "Document_No"] = "INV-0081"          # typing error
 theirs = theirs.drop([row_of(theirs, "INV-0024"), row_of(theirs, "INV-0025")])  # not booked yet
+payment = theirs.loc[row_of(theirs, "PAY-0016")]                            # paid in two parts
+first, second = payment.copy(), payment.copy()
+first["Document_No"], first["Debit"] = "TRF-0161", 1000.00
+second["Document_No"], second["Debit"] = "TRF-0162", round(payment["Debit"] - 1000, 2)
+second["Date"] += timedelta(days=1)
+theirs = theirs.drop(payment.name)
+theirs = pd.concat([theirs, pd.DataFrame([first, second])])
 ours = pd.concat([ours, ours.loc[[row_of(ours, "INV-0015")]]])              # entered twice
 ours = ours.drop(row_of(ours, "PAY-0020"))                                  # we forgot a payment
 
