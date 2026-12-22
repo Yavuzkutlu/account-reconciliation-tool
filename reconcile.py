@@ -15,9 +15,11 @@ from pathlib import Path
 
 import pandas as pd
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
+
+from branding import add_banner, style_header
 
 COLUMNS = ["date", "document_no", "description", "debit", "credit"]
 
@@ -291,20 +293,12 @@ def summarize(results):
 
 # -------------------------------------------------------------- 3. Report
 
-BLUE = PatternFill("solid", fgColor="1F3864")
 YELLOW = PatternFill("solid", fgColor="FFF2CC")
 RED = PatternFill("solid", fgColor="F8CBAD")
 MONEY = "#,##0.00;[Red]-#,##0.00;0.00"
 HEADERS = ["Status", "Group", "Our date", "Our document", "Our amount",
            "Their date", "Their document", "Their amount",
            "Difference", "Description"]
-
-
-def style_header(sheet, row):
-    for cell in sheet[row]:
-        cell.font = Font(name="Calibri", bold=True, color="FFFFFF")
-        cell.fill = BLUE
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
 
 def add_detail_sheet(book, title, rows):
@@ -340,8 +334,7 @@ def write_report(results, path):
     book = Workbook()
     sheet = book.active
     sheet.title = "Summary"
-    sheet.append(["Account Reconciliation Summary"])
-    sheet["A1"].font = Font(name="Calibri", bold=True, size=14)
+    add_banner(sheet, "Account Reconciliation Summary", columns=3)
     sheet.append([])
     sheet.append(["Balance", "", "Amount"])
     style_header(sheet, 3)

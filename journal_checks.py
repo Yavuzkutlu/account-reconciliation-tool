@@ -13,7 +13,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.worksheet.properties import PageSetupProperties
 
-from reconcile import MONEY, clean_table, read_ledger, style_header
+from branding import add_banner, style_header
+from reconcile import MONEY, clean_table, read_ledger
 
 COLUMNS = ["date", "entry_no", "account", "description", "debit", "credit"]
 
@@ -77,8 +78,7 @@ def write_report(table, path):
     book = Workbook()
     sheet = book.active
     sheet.title = "Summary"
-    sheet.append(["Journal Entry Risk Checks"])
-    sheet["A1"].font = Font(name="Calibri", bold=True, size=14)
+    add_banner(sheet, "Journal Entry Risk Checks", columns=2)
     sheet.append([NOTE])
     sheet.append([])
     sheet.append(["Check", "Flagged lines"])

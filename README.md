@@ -1,4 +1,8 @@
+<img src="assets/logo.png" alt="Raven Anchor logo" width="96">
+
 # Account Reconciliation Tool
+
+**by Raven Anchor**
 
 [![Tests](https://github.com/Yavuzkutlu/recon/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Yavuzkutlu/recon/actions/workflows/tests.yml)
 
