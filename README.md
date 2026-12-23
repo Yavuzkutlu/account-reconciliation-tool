@@ -2,15 +2,33 @@
 
 # Account Reconciliation Tool
 
-**by Raven Anchor**
+[![Tests](https://github.com/Yavuzkutlu/account-reconciliation-tool/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Yavuzkutlu/account-reconciliation-tool/actions/workflows/tests.yml)
 
-[![Tests](https://github.com/Yavuzkutlu/recon/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Yavuzkutlu/recon/actions/workflows/tests.yml)
-
-A small Python tool that compares two account ledgers and explains why their balances differ.
-
-Companies regularly check their customer and supplier balances against the other party's statement. When the balances do not agree, someone has to find the entries behind the difference. This tool does the first pass and writes the result to an Excel report.
+**Compares two account ledgers and explains, entry by entry, why their balances differ.**
 
 ![Example report](docs/report.png)
+
+- **Finds the differences:** missing, duplicated and mismatched entries, and payments recorded in parts.
+- **Explains the whole gap:** the Excel report splits the balance difference by category, with nothing left unexplained.
+- **Leaves judgement to people:** uncertain matches are only suggestions, and unclear amounts stop the tool instead of being guessed.
+
+A second tool [flags journal entries](#journal-entry-risk-checks) that an auditor may want to look at.
+
+Raven Anchor is the name I use for my personal projects. This is a portfolio project with fictional data, not a commercial product.
+
+[Download the example report](output/sample_report.xlsx) · [How to run it](#how-to-run-it) · [How it works](#how-it-works) · [Limits](#limits)
+
+## Türkçe özet
+
+Şirketler cari hesap bakiyelerini müşteri ve tedarikçilerinin ekstreleriyle düzenli olarak karşılaştırır. Bakiyeler tutmadığında farkın hangi kayıtlardan geldiğini bulmak gerekir.
+
+Bu araç iki cari hesap ekstresini karşılaştırır; eksik, mükerrer, tutarı farklı ve parçalı ödenmiş kayıtları bulur. Sonucu, bakiye farkını kategorilere ayırarak açıklayan bir Excel raporuna yazar. Emin olmadığı eşleşmeleri yalnızca önerir, son kararı insan verir.
+
+İkinci araç, yevmiye kayıtlarında denetçinin bakmak isteyebileceği satırları işaretler. İşaret, hata veya hile kanıtı değildir. Bütün veriler kurgusaldır.
+
+## The problem
+
+Companies regularly check their customer and supplier balances against the other party's statement. When the balances do not agree, someone has to find the entries behind the difference. This tool does the first pass.
 
 ## What it finds
 
