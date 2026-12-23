@@ -174,17 +174,17 @@ def test_zero_amount_is_not_part_of_a_group():
     assert statuses(ours, theirs) == [rec.GROUP] * 3 + [rec.ONLY_THEIRS]
 
 
-def test_two_possible_combinations_are_left_unmatched():
+def test_two_possible_combinations_are_unclear():
     ours = ledger(["2026-01-05", "PAY-7", "", 0, 1000])
     theirs = ledger(["2026-01-05", "A", "", 600, 0], ["2026-01-05", "B", "", 400, 0],
                     ["2026-01-05", "C", "", 700, 0], ["2026-01-05", "D", "", 300, 0])
-    assert statuses(ours, theirs) == [rec.ONLY_OURS] + [rec.ONLY_THEIRS] * 4
+    assert statuses(ours, theirs) == [rec.UNCLEAR] * 5
 
 
-def test_parts_that_fit_two_entries_are_left_unmatched():
+def test_parts_that_fit_two_entries_are_unclear():
     ours = ledger(["2026-01-05", "PAY-7", "", 0, 1000], ["2026-01-05", "PAY-8", "", 0, 1000])
     theirs = ledger(["2026-01-05", "A", "", 600, 0], ["2026-01-05", "B", "", 400, 0])
-    assert statuses(ours, theirs) == [rec.ONLY_OURS] * 2 + [rec.ONLY_THEIRS] * 2
+    assert statuses(ours, theirs) == [rec.UNCLEAR] * 4
 
 
 def test_group_total_is_not_shown_as_minus_zero():
@@ -205,12 +205,47 @@ def test_group_in_the_report(tmp_path):
     assert sheet["E2"].number_format == rec.MONEY
 
 
+def unclear_example():
+    ours = ledger(["2026-01-05", "PAY-7", "", 0, 1000])
+    theirs = ledger(["2026-01-05", "A", "", 600, 0], ["2026-01-06", "B", "", 400, 0],
+                    ["2026-01-07", "C", "", 400, 0])
+    return rec.reconcile(ours, theirs)
+
+
+def test_unclear_entries_appear_once_with_their_options():
+    results = unclear_example()
+    assert results["status"].tolist() == [rec.UNCLEAR] * 4
+    assert results["group"].tolist() == ["Option 1 or 2", "Option 1 or 2", "Option 1", "Option 2"]
+    # Nothing is chosen, so the difference is still there: 1,000 against 1,400.
+    assert results["difference"].sum() == 400
+
+
+def test_entry_outside_the_options_is_still_missing():
+    ours = ledger(["2026-01-05", "PAY-7", "", 0, 1000], ["2026-01-05", "INV-1", "", 55, 0])
+    theirs = ledger(["2026-01-05", "A", "", 600, 0], ["2026-01-05", "B", "", 400, 0],
+                    ["2026-01-05", "C", "", 400, 0])
+    assert statuses(ours, theirs) == [rec.UNCLEAR] * 4 + [rec.ONLY_OURS]
+
+
+def test_summary_says_what_to_do_next(tmp_path):
+    rec.write_report(unclear_example(), tmp_path / "report.xlsx")
+    sheet = load_workbook(tmp_path / "report.xlsx")["Summary"]
+    steps = {row[0].value: row[3].value for row in sheet.iter_rows(min_row=9)}
+    assert steps[rec.UNCLEAR] == rec.NEXT_STEPS[rec.UNCLEAR]
+    # A category without entries needs no action.
+    assert steps[rec.AMOUNT_DIFF] is None
+
+
+def test_every_status_has_a_next_step():
+    assert list(rec.NEXT_STEPS) == rec.STATUSES
+
+
 def test_sample_data_finds_every_planted_error():
     result = rec.reconcile(rec.read_ledger(ROOT / "sample_data/our_ledger.xlsx"),
                            rec.read_ledger(ROOT / "sample_data/their_statement.xlsx"))
     counts = result["status"].value_counts().to_dict()
     counts.pop(rec.MATCHED)
     assert counts == {rec.AMOUNT_DIFF: 2, rec.DATE_DIFF: 1, rec.POSSIBLE: 1, rec.GROUP: 3,
-                      rec.DUP_OURS: 1, rec.ONLY_OURS: 2, rec.ONLY_THEIRS: 1}
+                      rec.UNCLEAR: 4, rec.DUP_OURS: 1, rec.ONLY_OURS: 2, rec.ONLY_THEIRS: 1}
     balance_gap = result["our_amount"].sum() - result["their_amount"].sum()
     assert balance_gap == pytest.approx(result["difference"].sum())

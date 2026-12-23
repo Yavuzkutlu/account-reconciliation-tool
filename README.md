@@ -42,11 +42,14 @@ Companies regularly check their customer and supplier balances against the other
 | Date difference | Same document and amount, recorded further apart |
 | Possible match | Same amount and close dates, but a different document number |
 | Possible group match | One entry on one side equals the total of 2 or 3 entries on the other, with close dates |
+| Unclear group | The entry fits more than one such combination, so none is chosen |
 | Amount difference | Same document, different amount |
 | Duplicate | Same document and amount entered twice in one ledger |
 | Missing | Entry exists on one side only |
 
 The Summary sheet shows how much each category contributes to the balance difference. Its Entries column counts report rows: a matched pair is one row, while every entry in a group has its own row.
+
+The Summary sheet also says what to do next for each category. Explaining a difference does not correct it, so someone still has to follow up.
 
 In a group, the rows share a number in the Group column and their differences add up to zero.
 
@@ -73,7 +76,7 @@ Amounts can be real Excel numbers or text in the Turkish format:
 ## How it works
 
 1. **Read.** An invoice is a debit in the seller's books and a credit in the buyer's, so the sign of the other party's entries is reversed before comparing.
-2. **Match.** Repeated entries are set aside first. The rest are matched by document number and amount, then by document number only, then by amount and date. Finally, the tool looks for one entry that the other side recorded in 2 or 3 parts.
+2. **Match.** Repeated entries are set aside first. The rest are matched by document number and amount, then by document number only, then by amount and date. Finally, the tool looks for one entry that the other side recorded in 2 or 3 parts. If several combinations fit, none is chosen, and the options are marked for a person to check.
 3. **Report.** Every entry gets one status, and the differences are totalled by category.
 
 ## Journal entry risk checks
@@ -112,7 +115,7 @@ Reconciliation:
 
 - One account and one currency at a time.
 - A group has one entry on one side and 2 or 3 on the other. Larger groups are not found.
-- If an entry fits more than one group, the tool does not choose, and the entries are reported as missing.
+- If an entry fits more than one group, the tool does not choose. The entries are reported as an unclear group, and the Group column names every option they belong to. This text can be long when many entries have the same amount.
 - If one part has the same document number as the full entry, the two are reported as an amount difference, not as a group.
 - A "possible match" or "possible group match" is a suggestion and needs a person to confirm it.
 - Leading zeros in a document number count: the text `0012` and the number `12` are different documents.

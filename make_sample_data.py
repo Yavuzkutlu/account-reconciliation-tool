@@ -46,6 +46,11 @@ second["Document_No"], second["Debit"] = "TRF-0162", round(payment["Debit"] - 10
 second["Date"] += timedelta(days=1)
 theirs = theirs.drop(payment.name)
 theirs = pd.concat([theirs, pd.DataFrame([first, second])])
+# One payment, but three transfers: 600 + 400 fits in two ways.
+unclear_day = date(2026, 5, 12)
+ours.loc[len(ours)] = [unclear_day, "PAY-0026", "Bank transfer received", 0, 1000.00]
+for document, amount in [("TRF-0261", 600.00), ("TRF-0262", 400.00), ("TRF-0263", 400.00)]:
+    theirs.loc[document] = [unclear_day, document, "Bank transfer sent", amount, 0]
 ours = pd.concat([ours, ours.loc[[row_of(ours, "INV-0015")]]])              # entered twice
 ours = ours.drop(row_of(ours, "PAY-0020"))                                  # we forgot a payment
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
@@ -45,13 +45,28 @@ DATE_DIFF = "Date difference"
 AMOUNT_DIFF = "Amount difference"
 POSSIBLE = "Possible match"
 GROUP = "Possible group match"
+UNCLEAR = "Unclear group"
 DUP_OURS = "Duplicate in our ledger"
 DUP_THEIRS = "Duplicate in their statement"
 ONLY_OURS = "Missing in their statement"
 ONLY_THEIRS = "Missing in our ledger"
 
-STATUSES = [MATCHED, DATE_DIFF, POSSIBLE, GROUP, AMOUNT_DIFF,
+STATUSES = [MATCHED, DATE_DIFF, POSSIBLE, GROUP, UNCLEAR, AMOUNT_DIFF,
             DUP_OURS, DUP_THEIRS, ONLY_OURS, ONLY_THEIRS]
+
+# Shown in the report, so that the reader knows how to continue.
+NEXT_STEPS = {
+    MATCHED: "Nothing to do",
+    DATE_DIFF: "Check which date is right",
+    POSSIBLE: "Compare the documents and confirm",
+    GROUP: "Confirm that the parts belong together",
+    UNCLEAR: "Check which option in the Group column is right",
+    AMOUNT_DIFF: "Check the amount on the original document",
+    DUP_OURS: "Check if we entered it twice",
+    DUP_THEIRS: "Ask if they entered it twice",
+    ONLY_OURS: "Ask the other party about it",
+    ONLY_THEIRS: "Find the document and record it",
+}
 
 RESULT_COLUMNS = ["status", "group", "our_date", "our_document", "our_amount",
                   "their_date", "their_document", "their_amount",
@@ -203,17 +218,18 @@ def find_groups(singles, others, tolerance_days):
 
 
 def take_groups(ours, theirs, tolerance_days):
-    """Return the clear groups and remove their rows from both lists.
+    """Return the clear groups and the unclear ones.
 
-    If a row fits more than one group, we cannot know which group is right,
-    so none of those groups is used.
+    If a row fits more than one group, we cannot know which group is right.
+    All of those groups are unclear, and their rows stay in the lists. The
+    rows of a clear group are removed from both lists.
     """
     groups = [([single], parts) for single, parts in find_groups(ours, theirs, tolerance_days)]
     groups += [(parts, [single]) for single, parts in find_groups(theirs, ours, tolerance_days)]
 
     times_used = Counter(row["id"] for our_rows, their_rows in groups
                          for row in [*our_rows, *their_rows])
-    clear_groups = []
+    clear_groups, unclear_groups = [], []
     for our_rows, their_rows in groups:
         if all(times_used[row["id"]] == 1 for row in [*our_rows, *their_rows]):
             clear_groups.append((our_rows, their_rows))
@@ -221,7 +237,21 @@ def take_groups(ours, theirs, tolerance_days):
                 ours.remove(row)
             for row in their_rows:
                 theirs.remove(row)
-    return clear_groups
+        else:
+            unclear_groups.append((our_rows, their_rows))
+    return clear_groups, unclear_groups
+
+
+def option_labels(unclear_groups):
+    """Say for each row which options it belongs to, such as "Option 1 or 2"."""
+    labels = {}
+    for number, (our_rows, their_rows) in enumerate(unclear_groups, start=1):
+        for row in [*our_rows, *their_rows]:
+            if row["id"] in labels:
+                labels[row["id"]] += f" or {number}"
+            else:
+                labels[row["id"]] = f"Option {number}"
+    return labels
 
 
 def result(status, ours=None, theirs=None, group=""):
@@ -271,12 +301,22 @@ def reconcile(our_table, their_table, tolerance_days=3):
 
     # Step 4: one entry on one side, recorded in 2 or 3 parts on the other.
     # Every entry keeps its own row, and the rows share a group number.
-    groups = take_groups(ours, theirs, tolerance_days)
+    groups, unclear_groups = take_groups(ours, theirs, tolerance_days)
     for number, (our_rows, their_rows) in enumerate(groups, start=1):
         results += [result(GROUP, ours=row, group=number) for row in our_rows]
         results += [result(GROUP, theirs=row, group=number) for row in their_rows]
 
-    # Step 5: whatever is left exists on one side only.
+    # Step 5: rows that fit more than one group. Nothing is chosen, but every
+    # row says which options it belongs to.
+    labels = option_labels(unclear_groups)
+    results += [result(UNCLEAR, ours=row, group=labels[row["id"]])
+                for row in ours if row["id"] in labels]
+    results += [result(UNCLEAR, theirs=row, group=labels[row["id"]])
+                for row in theirs if row["id"] in labels]
+    ours = [row for row in ours if row["id"] not in labels]
+    theirs = [row for row in theirs if row["id"] not in labels]
+
+    # Step 6: whatever is left exists on one side only.
     results += [result(DUP_OURS, ours=row) for row in our_duplicates]
     results += [result(DUP_THEIRS, theirs=row) for row in their_duplicates]
     results += [result(ONLY_OURS, ours=row) for row in ours]
@@ -315,7 +355,7 @@ def add_detail_sheet(book, title, rows):
             # A group adds up to zero, although its single rows do not.
             no_effect = row.status == GROUP or row.difference == 0
             sheet.cell(sheet.max_row, 1).fill = YELLOW if no_effect else RED
-    for column, width in enumerate([28, 8, 12, 16, 14, 12, 16, 14, 14, 32], start=1):
+    for column, width in enumerate([28, 14, 12, 16, 14, 12, 16, 14, 14, 32], start=1):
         sheet.column_dimensions[get_column_letter(column)].width = width
     sheet.freeze_panes = "A2"
     sheet.page_setup.orientation = "landscape"
@@ -334,7 +374,7 @@ def write_report(results, path):
     book = Workbook()
     sheet = book.active
     sheet.title = "Summary"
-    add_banner(sheet, "Account Reconciliation Summary", columns=3)
+    add_banner(sheet, "Account Reconciliation Summary", columns=4)
     sheet.append([])
     sheet.append(["Balance", "", "Amount"])
     style_header(sheet, 3)
@@ -342,10 +382,12 @@ def write_report(results, path):
     sheet.append(["Their closing balance (our point of view)", "", their_balance])
     sheet.append(["Difference to explain", "", difference])
     sheet.append([])
-    sheet.append(["Category", "Entries", "Effect on difference"])
+    sheet.append(["Category", "Entries", "Effect on difference", "What to do next"])
     style_header(sheet, 8)
     for status, count, total in summary.itertuples():
-        sheet.append([status, int(count), float(total)])
+        next_step = NEXT_STEPS[status] if count else None
+        sheet.append([status, int(count), float(total), next_step])
+        sheet.cell(sheet.max_row, 4).alignment = Alignment(horizontal="left", indent=1)
     sheet.append(["Total explained", int(summary["count"].sum()), explained])
     sheet.append(["Unexplained difference", "", round(difference - explained, 2)])
     for row in (6, sheet.max_row - 1, sheet.max_row):
@@ -354,8 +396,10 @@ def write_report(results, path):
     for row in range(4, sheet.max_row + 1):
         if row != 8:
             sheet.cell(row, 3).number_format = MONEY
-    for column, width in zip("ABC", (44, 12, 22)):
+    for column, width in zip("ABCD", (44, 12, 22, 54)):
         sheet.column_dimensions[column].width = width
+    sheet.page_setup.orientation = "landscape"
+    sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
 
     add_detail_sheet(book, "Exceptions", results[results["status"] != MATCHED])
     add_detail_sheet(book, "All entries", results)
