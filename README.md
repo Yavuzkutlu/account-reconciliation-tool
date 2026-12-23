@@ -2,6 +2,8 @@
 
 # Account Reconciliation Tool
 
+**A Raven Anchor project**
+
 [![Tests](https://github.com/Yavuzkutlu/account-reconciliation-tool/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Yavuzkutlu/account-reconciliation-tool/actions/workflows/tests.yml)
 
 **Compares two account ledgers and explains, entry by entry, why their balances differ.**
@@ -14,7 +16,7 @@
 
 A second tool [flags journal entries](#journal-entry-risk-checks) that an auditor may want to look at.
 
-Raven Anchor is the name I use for my personal projects. This is a portfolio project with fictional data, not a commercial product.
+Raven Anchor is my own venture. I built this tool under that name, with AI-assisted development. All sample data is fictional.
 
 [Download the example report](output/sample_report.xlsx) · [How to run it](#how-to-run-it) · [How it works](#how-it-works) · [Limits](#limits)
 
@@ -25,6 +27,8 @@ Raven Anchor is the name I use for my personal projects. This is a portfolio pro
 Bu araç iki cari hesap ekstresini karşılaştırır; eksik, mükerrer, tutarı farklı ve parçalı ödenmiş kayıtları bulur. Sonucu, bakiye farkını kategorilere ayırarak açıklayan bir Excel raporuna yazar. Emin olmadığı eşleşmeleri yalnızca önerir, son kararı insan verir.
 
 İkinci araç, yevmiye kayıtlarında denetçinin bakmak isteyebileceği satırları işaretler. İşaret, hata veya hile kanıtı değildir. Bütün veriler kurgusaldır.
+
+Bu araç, kendi girişimim olan Raven Anchor adı altında yayımlanmıştır.
 
 ## The problem
 
@@ -134,5 +138,3 @@ The sample data contains planted cases, and the tests check that each tool finds
 ## Data
 
 All data in this repository is fictional. `make_sample_data.py` and `make_sample_journal.py` create it.
-
-Built with AI-assisted development.
